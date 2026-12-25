@@ -170,7 +170,7 @@ jobs:
           brew list --versions
           LLVM_PREFIX=$(brew --prefix llvm@20)
           [ -x "$LLVM_PREFIX/bin/clang" ] || { echo "Preinstalled LLVM 20 not found" >&2; exit 1; }
-          for formula in lld@20 dtc mtools bison pkgconf unifdef spirv-headers spirv-tools glslang openssl@3 zstd blacktop/tap/ipsw; do
+          for formula in lld@20 dtc mtools bison pkgconf unifdef openssl@3 zstd blacktop/tap/ipsw; do
             if ! brew list --versions "$formula" >/dev/null 2>&1; then
               brew install --ignore-dependencies "$formula"
             fi
