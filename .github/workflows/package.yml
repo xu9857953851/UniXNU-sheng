@@ -206,6 +206,24 @@ jobs:
           "$LLVM_PREFIX/bin/clang" --version
           "$LLD_PREFIX/bin/lld-link" --version
 
+      - name: Install Khronos shader compiler
+        run: |
+          GLSLANG_DIR="$RUNNER_TEMP/khronos-glslang"
+          mkdir -p "$GLSLANG_DIR"
+          curl --fail --location --retry 4 --max-time 180 \
+            -o "$RUNNER_TEMP/glslang.tar.gz" \
+            https://github.com/KhronosGroup/glslang/releases/download/16.7.0/glslang-16.7.0-macos-universal-release.tar.gz
+          echo "acda3719606175cb4617ef6b510ddf5048d46b9106c7c4482c377b176cb43972  $RUNNER_TEMP/glslang.tar.gz" | shasum -a 256 -c -
+          tar -xzf "$RUNNER_TEMP/glslang.tar.gz" -C "$GLSLANG_DIR"
+          GLSLANG_BIN=$(python3 -c "from pathlib import Path; p=Path('$GLSLANG_DIR'); print(next((str(f) for f in p.rglob('*') if f.is_file() and f.name in ('glslangValidator','glslang')), ''))")
+          [ -n "$GLSLANG_BIN" ] || { echo "Khronos glslang executable missing" >&2; exit 1; }
+          GLSLANG_BIN_DIR=$(dirname "$GLSLANG_BIN")
+          if [ ! -x "$GLSLANG_BIN_DIR/glslangValidator" ]; then
+            ln -s "$(basename "$GLSLANG_BIN")" "$GLSLANG_BIN_DIR/glslangValidator"
+          fi
+          "$GLSLANG_BIN_DIR/glslangValidator" --version
+          echo "$GLSLANG_BIN_DIR" >> "$GITHUB_PATH"
+
       - name: platform seed
         id: seed-key
         env:
