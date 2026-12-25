@@ -57,7 +57,7 @@ concurrency:
 
 jobs:
   package:
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 360
     env:
       HOMEBREW_NO_AUTO_UPDATE: 1
@@ -163,49 +163,48 @@ jobs:
       - name: tools
         timeout-minutes: 20
         run: |
-          brew install dtc llvm lld cmake mtools ninja bison pkgconf rustup blacktop/tap/ipsw unifdef zstd openssl@3 glslang
-          LLVM_PREFIX=$(brew --prefix llvm)
-          LLD_PREFIX=$(brew --prefix lld)
+          export HOMEBREW_NO_INSTALL_UPGRADE=1
+          export HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1
+          export HOMEBREW_NO_INSTALL_CLEANUP=1
+          export PATH="$HOME/.cargo/bin:$PATH"
+          brew list --versions
+          LLVM_PREFIX=$(brew --prefix llvm@20)
+          [ -x "$LLVM_PREFIX/bin/clang" ] || { echo "Preinstalled LLVM 20 not found" >&2; exit 1; }
+          for formula in lld@20 dtc mtools bison pkgconf unifdef spirv-headers spirv-tools glslang openssl@3 zstd blacktop/tap/ipsw; do
+            if ! brew list --versions "$formula" >/dev/null 2>&1; then
+              brew install --ignore-dependencies "$formula"
+            fi
+          done
+          LLD_PREFIX=$(brew --prefix lld@20)
           BISON_PREFIX=$(brew --prefix bison)
-          # Keep Homebrew llvm OFF PATH so Xcode clang compiles XNU/macOS cleanly.
-          {
-            echo "$HOME/.cargo/bin"
-            echo "$BISON_PREFIX/bin"
-          } >> "$GITHUB_PATH"
+          DEFAULT_LLVM_PREFIX="$(brew --prefix)/opt/llvm"
+          if [ ! -e "$DEFAULT_LLVM_PREFIX" ]; then
+            ln -s "$LLVM_PREFIX" "$DEFAULT_LLVM_PREFIX"
+          fi
           TOOLCHAIN_DIR="$(pwd)/uefi-toolchain"
           mkdir -p "$TOOLCHAIN_DIR"
           for name in clang llvm-lib llvm-rc llvm-nm llvm-objcopy; do
             ln -sf "$LLVM_PREFIX/bin/$name" "$TOOLCHAIN_DIR/$name"
           done
           ln -sf "$LLD_PREFIX/bin/lld-link" "$TOOLCHAIN_DIR/lld-link"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          echo "$BISON_PREFIX/bin" >> "$GITHUB_PATH"
           echo "CLANG_BIN=$TOOLCHAIN_DIR/" >> "$GITHUB_ENV"
+          echo "LLVM_PREFIX=$LLVM_PREFIX" >> "$GITHUB_ENV"
+          echo "LLVM_CONFIG=$LLVM_PREFIX/bin/llvm-config" >> "$GITHUB_ENV"
           echo "NATIVE_METAL_DIR=$(pwd)/NativeMetal" >> "$GITHUB_ENV"
           echo "UNIXNU_NATIVEMETAL_DIR=$(pwd)/NativeMetal" >> "$GITHUB_ENV"
-
           RUST_CHANNEL="stable"
           if [ -f "NativeMetal/rust-toolchain.toml" ]; then
-            PARSED=$(python3 - <<'PY'
-          import tomllib
-          from pathlib import Path
-          tc = tomllib.loads(Path('NativeMetal/rust-toolchain.toml').read_text()).get('toolchain', {})
-          print(tc.get('channel', 'stable'))
-          PY
-            )
-            [ -n "$PARSED" ] && RUST_CHANNEL="$PARSED"
+            RUST_CHANNEL=$(python3 -c "import tomllib; print(tomllib.load(open('NativeMetal/rust-toolchain.toml','rb')).get('toolchain',{}).get('channel','stable'))")
           fi
           rustup toolchain install "$RUST_CHANNEL" --profile minimal --component rust-src
           rustup default "$RUST_CHANNEL"
-
-          # Fail fast, naming the tool, before building.
-          ok=1
-          for t in clang xcodebuild make git ninja cmake dtc fdtget fdtput aea compression_tool \
-                   mformat mcopy ipsw unifdef zstd; do
-            command -v "$t" >/dev/null || { echo "missing tool: $t"; ok=0; }
+          for tool in clang xcodebuild cmake make git ninja dtc fdtget fdtput aea compression_tool mformat mcopy ipsw unifdef zstd; do
+            command -v "$tool" >/dev/null || { echo "Missing $tool" >&2; exit 1; }
           done
-          for t in lld-link llvm-lib llvm-rc llvm-nm llvm-objcopy; do
-            [ -x "$TOOLCHAIN_DIR/$t" ] || { echo "missing LLVM tool: $t"; ok=0; }
-          done
-          [ "$ok" = 1 ]
+          "$LLVM_PREFIX/bin/clang" --version
+          "$LLD_PREFIX/bin/lld-link" --version
 
       - name: platform seed
         id: seed-key
