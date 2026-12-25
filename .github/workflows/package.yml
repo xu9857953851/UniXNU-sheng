@@ -84,7 +84,7 @@ jobs:
             fi
           }
           UNIXNU_REF=$(resolve_ref "UniXNU/UniXNU" "$INPUT_UNIXNU_REF")
-          NATIVEMETAL_REF=$(resolve_ref "UniXNU/NativeMetal" "")
+          NATIVEMETAL_REF="7b8620cbd28a257d87d67d1ce3298dd4ad7f8911"
           EFFECTIVE_PAGE="$PAGE_INPUT"
           case "$OS_INPUT" in
             macos)
@@ -276,6 +276,40 @@ jobs:
               raise SystemExit('No saved seed. Supply the ORIGINAL seed for an existing installation, or select init_data for a FIRST installation')
           PY
 
+      - name: Prepare matching iPadOS root policies
+        if: inputs.os == '27'
+        working-directory: UniXNU
+        env:
+          UNIXNU_ROOT: ${{ github.workspace }}/UniXNU
+        run: |
+          ./unixnu defconfig sheng_ipados27_defconfig -D ../device --os 27
+          python3 - <<'PY'
+          import pathlib, subprocess, sys
+          sys.path.insert(0, 'scripts')
+          from unixnu.cli import parser, prepare
+          from unixnu.config import Context
+          from unixnu.ipsw import Ipsw
+          from unixnu.userdata import disk_blocks, image_size
+          ctx = Context(parser().parse_args(['build', 'kernel', '-D', '../device', '--os', '27']))
+          prepare(ctx, ['kernel'])
+          source = Ipsw(ctx)
+          runtime = ctx.work / 'runtime'
+          runtime.mkdir(parents=True, exist_ok=True)
+          for window in ctx.board['userdata']['windows']:
+              name = window['name']
+              image = source.disk_image(window['component'])
+              raw = runtime / (name + '.raw')
+              try:
+                  with raw.open('wb') as output:
+                      for block in disk_blocks(image, image_size(image)):
+                          output.write(block)
+                  volume = ctx.board['root'][name.lower() + '_volume_uuid']
+                  subprocess.run([sys.executable, 'scripts/make-root-policies.py', '--tree', str(ctx.tree),
+                                  '--output', str(ctx.work / 'policies'), '--window', f'{name}={raw}:{volume}'], check=True)
+              finally:
+                  raw.unlink(missing_ok=True)
+          PY
+
       - name: package
         working-directory: device
         env:
@@ -335,3 +369,53 @@ jobs:
             ${{ steps.refs.outputs.work_dir }}/payload/payload.img
             ${{ steps.refs.outputs.work_dir }}/kernel/kernel.macho
             ${{ steps.refs.outputs.work_dir }}/package.manifest.json
+
+      - name: Build matching iPadOS root storage
+        if: inputs.os == '27'
+        working-directory: UniXNU
+        run: |
+          python3 - <<'PY'
+          import subprocess, sys
+          sys.path.insert(0, 'scripts')
+          from unixnu.cli import parser
+          from unixnu.config import Context
+          ctx = Context(parser().parse_args(['build', 'userdata', '-D', '../device', '--os', '27']))
+          objects = []
+          for window in ctx.board['userdata']['windows']:
+              name = window['name']
+              table = ctx.tree / f'build/verified-root-{name}/hashes.bin'
+              if not table.is_file():
+                  raise SystemExit(f'Matching root hash table missing: {table}')
+              objects += ['--object', f'{name}.vroot={table}']
+          subprocess.run(['./unixnu', 'build', 'userdata', '-D', '../device', '--os', '27', *objects], check=True)
+          PY
+
+      - name: Stage complete iPadOS installation
+        if: inputs.os == '27'
+        env:
+          WORK_DIR: ${{ steps.refs.outputs.work_dir }}
+        run: |
+          mkdir -p installation-artifacts
+          cp "$WORK_DIR"/boot/boot-8gb.img "$WORK_DIR/package.manifest.json" installation-artifacts/
+          cp "$WORK_DIR/userdata/userdata-root.json" "$WORK_DIR/runtime/data.dbr" installation-artifacts/
+          zstd -T0 -3 --sparse "$WORK_DIR/userdata/userdata-root.img" -o installation-artifacts/userdata-root.img.zst
+
+      - name: Complete iPadOS installation images
+        if: inputs.os == '27'
+        uses: actions/upload-artifact@v4
+        with:
+          name: install-ipados27-16k-8gb
+          path: installation-artifacts/
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
+
+      - name: iPadOS build failure logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ipados27-build-logs
+          path: |
+            UniXNU/out/sheng/*/*/logs/*.log
+            UniXNU/out/sheng/*/*/tree/build/native-metal/*.log
+          retention-days: 3
