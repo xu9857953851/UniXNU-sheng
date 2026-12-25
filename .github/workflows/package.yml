@@ -332,7 +332,7 @@ jobs:
         env:
           UNIXNU_ROOT: ${{ github.workspace }}/UniXNU
         run: |
-          ./unixnu defconfig sheng_ipados27_defconfig -D ../device --os 27
+          ./unixnu defconfig "${{ steps.refs.outputs.cfg_dir }}_defconfig" -D ../device --os 27
           python3 - <<'PY'
           import pathlib, subprocess, sys
           sys.path.insert(0, 'scripts')
@@ -454,11 +454,55 @@ jobs:
         if: inputs.os == '27'
         uses: actions/upload-artifact@v4
         with:
-          name: install-ipados27-16k-8gb
+          name: install-ipados27-${{ steps.refs.outputs.effective_page }}-8gb
           path: installation-artifacts/
           compression-level: 0
           retention-days: 3
           if-no-files-found: error
+
+      - name: Inspect iPadOS prelink input segments
+        if: always() && inputs.os == '27'
+        env:
+          WORK_DIR: ${{ steps.refs.outputs.work_dir }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib, sys
+          sys.path.insert(0, 'UniXNU/kits/XnuPrelink')
+          from kc_image import Image
+          work = pathlib.Path(os.environ['WORK_DIR'])
+          path = work / 'tree/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.unstripped.noctf'
+          original = pathlib.Path('UniXNU/out/ipsw/24A446/kernelcache.decompressed')
+          if not path.is_file() or not original.is_file():
+              print('No complete prelink inputs available')
+              sys.exit(0)
+          native, cache = Image(path.read_bytes()), Image(original.read_bytes())
+          report = {'native_segments': native.segments, 'native_sections': native.sections,
+                    'root_segments': cache.segments, 'original_entries': {}}
+          for name, (_, offset) in cache.entries.items():
+              report['original_entries'][name] = Image(cache.data, offset).segments
+          destination = work / 'prelink-input-segments.json'
+          destination.write_text(json.dumps(report, indent=2))
+          print('Native segments:', [(s['name'], hex(s['size'])) for s in native.segments])
+          root = next(s for s in cache.segments if s['name'] == '__DATA_CONST')
+          start = root['va']
+          print('Original constant range:', hex(start), hex(start + root['size']))
+          for name, segments in report['original_entries'].items():
+              for s in segments:
+                  if s['size'] and start <= s['va'] < start + 0x300000:
+                      print('Constant occupant:', name, s['name'], hex(s['va']), hex(s['size']))
+          PY
+
+      - name: Preserve iPadOS prelink inputs
+        if: always() && inputs.os == '27'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ipados27-prelink-inputs-${{ steps.refs.outputs.effective_page }}
+          retention-days: 2
+          path: |
+            ${{ steps.refs.outputs.work_dir }}/prelink-input-segments.json
+            ${{ steps.refs.outputs.work_dir }}/tree/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.unstripped.noctf
+            ${{ steps.refs.outputs.work_dir }}/tree/build/xnu/fileset-reference/mach.release.bcm2837.unstripped.noctf
+            UniXNU/out/ipsw/24A446/kernelcache.decompressed
 
       - name: iPadOS build failure logs
         if: failure()
