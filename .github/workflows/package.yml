@@ -340,7 +340,8 @@ jobs:
           from unixnu.config import Context
           from unixnu.ipsw import Ipsw
           from unixnu.userdata import disk_blocks, image_size
-          ctx = Context(parser().parse_args(['build', 'kernel', '-D', '../device', '--os', '27']))
+          ctx = Context(parser().parse_args(['build', 'kernel', '-D', '../device']))
+          assert ctx.config_name == '${{ steps.refs.outputs.cfg_dir }}_defconfig', ctx.config_name
           prepare(ctx, ['kernel'])
           source = Ipsw(ctx)
           runtime = ctx.work / 'runtime'
@@ -429,7 +430,8 @@ jobs:
           sys.path.insert(0, 'scripts')
           from unixnu.cli import parser
           from unixnu.config import Context
-          ctx = Context(parser().parse_args(['build', 'userdata', '-D', '../device', '--os', '27']))
+          ctx = Context(parser().parse_args(['build', 'userdata', '-D', '../device']))
+          assert ctx.config_name == '${{ steps.refs.outputs.cfg_dir }}_defconfig', ctx.config_name
           objects = []
           for window in ctx.board['userdata']['windows']:
               name = window['name']
@@ -437,7 +439,7 @@ jobs:
               if not table.is_file():
                   raise SystemExit(f'Matching root hash table missing: {table}')
               objects += ['--object', f'{name}.vroot={table}']
-          subprocess.run(['./unixnu', 'build', 'userdata', '-D', '../device', '--os', '27', *objects], check=True)
+          subprocess.run(['./unixnu', 'build', 'userdata', '-D', '../device', *objects], check=True)
           PY
 
       - name: Stage complete iPadOS installation
