@@ -160,6 +160,38 @@ jobs:
           DEVELOPER_DIR="$XCODE_DEV" xcodebuild -version
           DEVELOPER_DIR="$XCODE_DEV" xcrun --sdk iphoneos --show-sdk-version
 
+      - name: Check optional iPadOS service adapters
+        run: |
+          python3 - <<'PY'
+          import ctypes, pathlib, subprocess, tempfile
+          source = pathlib.Path('device/package/LegacyDisplaySupport27.c')
+          expected = {'__GLOBAL__sub_I_ShengExternalDisplay.cpp', '_sheng_external_display_allocate',
+                      '_sheng_ext_display_stats', '_sheng_als_hid_active', '_sheng_als_hid_report_lux', '_native_als_hid_stats'}
+          with tempfile.TemporaryDirectory() as directory:
+              work = pathlib.Path(directory)
+              library = work / 'ipados.dylib'
+              subprocess.run(['xcrun', 'clang', '-dynamiclib', '-std=c11', '-Wall', '-Wextra', '-Werror',
+                              '-DXNU_TARGET_OS_OSX=0', str(source), '-o', str(library)], check=True)
+              symbols = subprocess.check_output(['nm', '-gU', str(library)], text=True)
+              exported = {line.split()[-1] for line in symbols.splitlines() if line.split()}
+              assert expected <= exported, expected - exported
+              api = ctypes.CDLL(str(library))
+              api.sheng_external_display_allocate.restype = ctypes.c_void_p
+              assert api.sheng_external_display_allocate() is None
+              assert api.sheng_als_hid_active() == 0
+              values = (ctypes.c_uint32 * 12)(*range(1, 13))
+              api.sheng_ext_display_stats(values)
+              assert list(values) == [0] * 12
+              api.sheng_als_hid_report_lux(123000)
+              assert list((ctypes.c_int32 * 8).in_dll(api, 'native_als_hid_stats')) == [0] * 8
+              obj = work / 'macos.o'
+              subprocess.run(['xcrun', 'clang', '-c', '-DXNU_TARGET_OS_OSX=1', str(source), '-o', str(obj)], check=True)
+              symbols = subprocess.check_output(['nm', '-gU', str(obj)], text=True)
+              exported = {line.split()[-1] for line in symbols.splitlines() if line.split()}
+              assert not expected.intersection(exported)
+          print('Optional-service adapters: host behavior and macOS exclusion passed')
+          PY
+
       - name: tools
         timeout-minutes: 20
         run: |

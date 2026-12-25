@@ -63,4 +63,32 @@ int sheng_devauth_map_rpmb_region(uint32_t memObj, uint64_t *paOut, uint64_t *le
     return -1;
 }
 
+/* The external display subclass and IOHID ALS service are compiled only for
+ * macOS. Static arm64e kernel links still need concrete definitions for their
+ * optional weak-import consumers in the shared board archive. */
+void sheng_external_display_static_init(void) __asm__("__GLOBAL__sub_I_ShengExternalDisplay.cpp");
+void *sheng_external_display_allocate(void);
+void sheng_ext_display_stats(uint32_t out[12]);
+int sheng_als_hid_active(void);
+void sheng_als_hid_report_lux(uint32_t mlux);
+volatile int32_t native_als_hid_stats[8];
+
+void sheng_external_display_static_init(void) {}
+
+void *sheng_external_display_allocate(void) {
+    return NULL;
+}
+
+void sheng_ext_display_stats(uint32_t out[12]) {
+    for (unsigned i = 0; i < 12; ++i) out[i] = 0;
+}
+
+int sheng_als_hid_active(void) {
+    return 0;
+}
+
+void sheng_als_hid_report_lux(uint32_t mlux) {
+    (void)mlux;
+}
+
 #endif
