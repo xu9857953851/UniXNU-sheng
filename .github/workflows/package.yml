@@ -192,6 +192,11 @@ jobs:
           print('Optional-service adapters: host behavior and macOS exclusion passed')
           PY
 
+      - name: Check sensor registry placement and consumers
+        run: |
+          python3 device/scripts/check-ipados-registry-placement.py
+          python3 device/scripts/check-sensors-fastrpc-host.py
+
       - name: tools
         timeout-minutes: 20
         run: |
