@@ -10,7 +10,8 @@
 #if defined(__APPLE__) && defined(XNU_TARGET_OS_OSX)
 #define SHENG_SNS_DC __attribute__((section("__DATA,__firmware")))
 #elif defined(__APPLE__)
-#define SHENG_SNS_DC __attribute__((section("__DATA_CONST,__const")))
+/* Keep immutable sensor payloads in the existing firmware-data mapping on iPadOS too. */
+#define SHENG_SNS_DC __attribute__((section("__DATA,__firmware")))
 #else
 #define SHENG_SNS_DC
 #endif
