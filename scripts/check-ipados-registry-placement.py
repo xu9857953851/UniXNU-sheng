@@ -22,7 +22,10 @@ with tempfile.TemporaryDirectory(prefix='ipados-registry-placement-') as directo
     probe.write_text('#include "ShengSensorsRegistryData.h"\nconst void *registry_probe(void) { return kShengSensorRegFiles; }\n')
     for triple in ('arm64e-apple-ios27.0', 'arm64e-apple-macos27.0'):
         obj = work / (triple + '.o')
+        sdk = 'iphoneos' if '-ios' in triple else 'macosx'
+        sysroot = subprocess.check_output(['xcrun', '--sdk', sdk, '--show-sdk-path'], text=True).strip()
         subprocess.run(['xcrun', 'clang', '-target', triple, '-ffreestanding', '-nostdinc',
+                        '-isysroot', sysroot,
                         '-isystem', resource + '/include', '-I', str(device / 'package'),
                         '-Os', '-Wall', '-Wextra', '-Werror', '-c', str(probe), '-o', str(obj)], check=True)
         raw = obj.read_bytes()
