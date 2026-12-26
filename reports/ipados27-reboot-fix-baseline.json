@@ -1,0 +1,20 @@
+{
+  "installed_run": 51840273360,
+  "root_image_sha256": "981110dacccc9ee7fc6778b2b13a83473856665770aea929edf933b499677694",
+  "root_image_bytes": 15753805824,
+  "userdata_bytes": 249497890816,
+  "seed_sha256": "4a7eb85037da44cff159493048a94b12246d6788111a3285151f80ec68fb99e3",
+  "data_volume_uuid": "BB5CFA90-1A46-4A47-A08D-32D6CFBFCD8D",
+  "objects": [
+    {
+      "name": "OS.vroot",
+      "size": 75104256,
+      "sha256": "bceb017ee61bccb1367a19e8fd0cb378c77aa7db93c7aa56450b99a6de1e776f"
+    },
+    {
+      "name": "SystemOS.vroot",
+      "size": 47005696,
+      "sha256": "eccdb04b06e2eac64ce279d0326356c068b41c6f700b59df27ed70baa3183156"
+    }
+  ]
+}

@@ -30,7 +30,7 @@ on:
       init_data:
         description: "Create a NEW installation seed if no saved seed exists (macos / iPadOS 27)"
         type: boolean
-        default: true
+        default: false
       data_size_gib:
         description: "Optional Data partition size in GiB (empty: board.toml default)"
         type: string
@@ -331,6 +331,20 @@ jobs:
               raise SystemExit('No saved seed. Supply the ORIGINAL seed for an existing installation, or select init_data for a FIRST installation')
           PY
 
+      - name: Require installed Data seed for boot upgrade
+        if: inputs.os == '27'
+        env:
+          WORK_DIR: ${{ steps.refs.outputs.work_dir }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib
+          baseline = json.loads(pathlib.Path('device/reports/ipados27-reboot-fix-baseline.json').read_text())
+          seed = pathlib.Path(os.environ['WORK_DIR']) / 'runtime/data.dbr'
+          assert seed.is_file(), 'The original installation seed is required; do not generate a replacement'
+          assert hashlib.sha256(seed.read_bytes()).hexdigest() == baseline['seed_sha256'], 'Installed seed mismatch'
+          print('Installed Data seed identity verified')
+          PY
+
       - name: Prepare matching iPadOS root policies
         if: inputs.os == '27'
         working-directory: UniXNU
@@ -426,43 +440,57 @@ jobs:
             ${{ steps.refs.outputs.work_dir }}/kernel/kernel.macho
             ${{ steps.refs.outputs.work_dir }}/package.manifest.json
 
-      - name: Build matching iPadOS root storage
-        if: inputs.os == '27'
-        working-directory: UniXNU
-        run: |
-          python3 - <<'PY'
-          import subprocess, sys
-          sys.path.insert(0, 'scripts')
-          from unixnu.cli import parser
-          from unixnu.config import Context
-          ctx = Context(parser().parse_args(['build', 'userdata', '-D', '../device']))
-          assert ctx.config_name == '${{ steps.refs.outputs.cfg_dir }}_defconfig', ctx.config_name
-          objects = []
-          for window in ctx.board['userdata']['windows']:
-              name = window['name']
-              table = ctx.tree / f'build/verified-root-{name}/hashes.bin'
-              if not table.is_file():
-                  raise SystemExit(f'Matching root hash table missing: {table}')
-              objects += ['--object', f'{name}.vroot={table}']
-          subprocess.run(['./unixnu', 'build', 'userdata', '-D', '../device', *objects], check=True)
-          PY
-
-      - name: Stage complete iPadOS installation
+      - name: Verify installed storage and stage boot update
         if: inputs.os == '27'
         env:
           WORK_DIR: ${{ steps.refs.outputs.work_dir }}
+          UPDATE_COMMIT: ${{ github.sha }}
         run: |
-          mkdir -p installation-artifacts
-          cp "$WORK_DIR"/boot/boot-8gb.img "$WORK_DIR/package.manifest.json" installation-artifacts/
-          cp "$WORK_DIR/userdata/userdata-root.json" "$WORK_DIR/runtime/data.dbr" installation-artifacts/
-          zstd -T0 -3 --sparse "$WORK_DIR/userdata/userdata-root.img" -o installation-artifacts/userdata-root.img.zst
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, shutil
+          work = pathlib.Path(os.environ['WORK_DIR'])
+          baseline = json.loads(pathlib.Path('device/reports/ipados27-reboot-fix-baseline.json').read_text())
+          manifest = json.loads((work / 'package.manifest.json').read_text())
+          assert manifest['device'] == 'sheng' and manifest['os_profile'] == 'ipados-27.0.1-24A446'
+          assert manifest['configuration'] == 'sheng_ipados27_defconfig'
+          assert manifest['runtime']['inputs']['data_ramdisk'] == baseline['seed_sha256']
+          assert manifest['runtime']['data_volume_uuid'] == baseline['data_volume_uuid']
+          args = manifest['kernel_command_line'].split()
+          assert not any(a.split('=', 1)[0] in ('data-reset', 'autoreset', 'touch-split') for a in args)
+          assert 'offline-hid-auto-home=30' in args and 'offline-hid-auto-home-count=2' in args
+          objects = []
+          for expected in baseline['objects']:
+              name = expected['name'].removesuffix('.vroot')
+              table = work / f'tree/build/verified-root-{name}/hashes.bin'
+              with table.open('rb') as stream:
+                  digest = hashlib.file_digest(stream, 'sha256').hexdigest()
+              assert digest == expected['sha256'] and table.stat().st_size == expected['size'], name
+              objects.append(expected)
+          source = work / 'tree/.cache/xnu-work/bsd/kern/kern_exec.c'
+          text = source.read_text()
+          assert 'root_ref_balanced = (vnode_ref(original_os_root) == 0)' in text
+          assert 'if (error && root_ref_balanced) vnode_rele(original_os_root)' in text
+          boot = work / 'boot/boot-8gb.img'
+          assert hashlib.sha256(boot.read_bytes()).hexdigest() == manifest['outputs']['boot.img']['sha256']
+          output = pathlib.Path('boot-update-artifacts')
+          output.mkdir(exist_ok=True)
+          for path in (boot, work / 'package.manifest.json', work / 'runtime/data.dbr'):
+              shutil.copyfile(path, output / path.name)
+          record = dict(baseline, source_commit=os.environ['UPDATE_COMMIT'],
+                        boot_sha256=manifest['outputs']['boot.img']['sha256'],
+                        boot_bytes=boot.stat().st_size, matching_root_objects=objects,
+                        rootvnode_fix_applied=True, data_initialization_required=False,
+                        userdata_flash_required=False, hardware_tested=False)
+          (output / 'boot-update.json').write_text(json.dumps(record, indent=2))
+          print('Boot update verified against installed root tables and preserved seed')
+          PY
 
-      - name: Complete iPadOS installation images
+      - name: Boot update for installed iPadOS
         if: inputs.os == '27'
         uses: actions/upload-artifact@v4
         with:
-          name: install-ipados27-${{ steps.refs.outputs.effective_page }}-8gb
-          path: installation-artifacts/
+          name: ipados27-reboot-fix-16k-8gb
+          path: boot-update-artifacts/
           compression-level: 0
           retention-days: 3
           if-no-files-found: error
